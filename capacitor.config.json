@@ -1,0 +1,11 @@
+{
+  "appId": "com.understand.subtitles",
+  "appName": "Understand",
+  "webDir": "dist/public",
+  "backgroundColor": "#b9d0ea",
+  "server": { "androidScheme": "https" },
+  "android": { "allowMixedContent": false },
+  "plugins": {
+    "CapacitorHttp": { "enabled": true }
+  }
+}
