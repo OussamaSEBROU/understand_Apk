@@ -1,0 +1,85 @@
+name: 2 - Build Android app
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "Release notes (optional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VITE_API_BASE_URL: ${{ vars.API_BASE_URL }}
+      VITE_APP_KEY: ${{ secrets.APP_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required settings
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$VITE_API_BASE_URL" ]; then echo "::error::Add the repository variable API_BASE_URL (your server address)."; exit 1; fi
+          if [ -z "$KS" ]; then echo "::error::Run workflow '1 - Create signing key' first."; exit 1; fi
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Add Capacitor (build-only, not committed)
+        run: pnpm add -D @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets@3
+
+      - name: Build web app
+        run: pnpm exec vite build
+
+      - name: Create Android project
+        run: |
+          pnpm exec cap add android
+          pnpm exec capacitor-assets generate --android \
+            --iconBackgroundColor '#b9d0ea' --iconBackgroundColorDark '#b9d0ea' \
+            --splashBackgroundColor '#b9d0ea' --splashBackgroundColorDark '#b9d0ea'
+          pnpm exec cap sync android
+
+      - name: Restore signing key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/understand.jks"
+
+      - name: Version and signing
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+        run: python3 scripts/android-patch.py
+
+      - name: Build signed APK
+        working-directory: android
+        env:
+          KS_FILE: ${{ runner.temp }}/understand.jks
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          KS_ALIAS: understand
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Name the file
+        run: cp android/app/build/outputs/apk/release/app-release.apk "Understand-1.0.${{ github.run_number }}.apk"
+
+      - name: Publish release (download the APK from the Releases page)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Understand 1.0.${{ github.run_number }}
+          body: ${{ inputs.notes }}
+          files: Understand-1.0.${{ github.run_number }}.apk
